@@ -2,7 +2,6 @@ import { createApp } from "vue";
 import App from "./App.vue";
 import "./style.css";
 import { currentSiteFont } from "./fonts";
-import { initFrost } from "./utils/frost";
 
 // 预加载站名手写体（config.siteFont 可配置）
 const font = currentSiteFont();
@@ -25,7 +24,3 @@ if ("requestIdleCallback" in window) {
 }
 
 createApp(App).mount("#app");
-
-// 毛玻璃快照：壁纸就绪后烘焙一张全屏模糊底版，各卡只把属于自己那块 drawImage 拷
-// 过来并撤掉实时 backdrop-filter，交互脏区不再触发逐帧重模糊（详见 utils/frost.js）
-initFrost();

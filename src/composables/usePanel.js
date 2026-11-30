@@ -1,4 +1,4 @@
-import { ref, watch, onUnmounted } from "vue";
+import { ref, watch, nextTick, onUnmounted } from "vue";
 import { siteConfig } from "../config.js";
 import { firework, tip } from "../utils/fx.js";
 import { pushEsc } from "../utils/escStack.js";
@@ -6,12 +6,9 @@ import { pushEsc } from "../utils/escStack.js";
 /**
  * 二级「探索更多」面板的状态机（自 App.vue 抽出）。
  *
- * 进/离场模型（与旧版逐 ms 一致，勿改时序）：
- *  - 面板本体不做过渡（一动背景就跟着动），动画全在面板内部（卡片错峰浮起/沉下），
- *    靠 App 传下的 anim-in / anim-out 类触发，这里用定时器控类名的存活窗口。
+ * 进离场由 App 传入的 anim-in / anim-out 类触发，动画作用在面板内容上。
  *    进场 1400ms：卡片错峰浮起（末卡 5*100ms 延迟 + 0.85s 动画）；
- *    离场 380ms：淡出 + 卡片沉下，随后 display:none。
- *  - 首次打开才挂载、之后只切显示由 App 处理；这里只管状态与动画类。
+ *    离场 380ms：卡片沉下，随后 display:none。
  *
  * Esc：打开时经统一 Esc 栈（utils/escStack）注册关闭处理器，关闭时移除。
  * 全屏播放器打开时它在栈顶先被弹出——旧版「先关全屏，再按一次才关面板」
@@ -25,7 +22,7 @@ export function usePanel() {
   const panelAnim = ref("");
 
   let panelAnimTimer = null;
-  let closeTimer = null;
+  let opener = null;
   let returnTimer = null;
   let removeEsc = null;
 
@@ -36,14 +33,21 @@ export function usePanel() {
   }
 
   function closePanel() {
-    clearTimeout(closeTimer);
-    setPanelAnim("out", 380);
-    // 延迟 380ms 再 display:none，让 anim-out 离场动画播完
-    closeTimer = setTimeout(() => { showMore.value = false; }, 380);
+    if (!showMore.value || panelAnim.value === "out") return;
+    clearTimeout(panelAnimTimer);
+    panelAnim.value = "out";
+    panelAnimTimer = setTimeout(() => {
+      showMore.value = false;
+      panelAnim.value = "";
+      nextTick(() => {
+        if (!showMore.value) opener?.focus({ preventScroll: true });
+      });
+    }, 380);
   }
 
-  function openPanel() {
-    clearTimeout(closeTimer);
+  function openPanel(trigger = document.activeElement) {
+    if (showMore.value && panelAnim.value !== "out") return;
+    if (!showMore.value) opener = trigger;
     setPanelAnim("in", 1400);
     showMore.value = true;
   }
@@ -68,12 +72,11 @@ export function usePanel() {
     if (panelTips.length) {
       tip(x, y, panelTips[panelTipIdx++ % panelTips.length]);
     }
-    openPanel();
+    openPanel(ev?.currentTarget);
   }
 
-  // 面板打开时锁定背景滚动、注册 Esc；关闭时给主页补一次"浮起"接住二级卡片的依次沉下
+  // 打开时注册 Esc，返回时让主页卡片浮起。
   watch(showMore, (v) => {
-    document.body.style.overflow = v ? "hidden" : "";
     if (v) {
       removeEsc = pushEsc(closePanel);
     } else {
@@ -86,7 +89,6 @@ export function usePanel() {
 
   onUnmounted(() => {
     clearTimeout(returnTimer);
-    clearTimeout(closeTimer);
     clearTimeout(panelAnimTimer);
     if (removeEsc) removeEsc();
   });

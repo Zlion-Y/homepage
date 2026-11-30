@@ -40,7 +40,6 @@ const modeIcon = computed(() =>
 // ── 全屏播放层 UI 状态（视图在 FullPlayer.vue，状态在引擎里保证两端共享）──
 const fsOpen = ref(false);
 const fsImmersive = ref(false); // 沉浸式歌词：隐藏封面/进度/底部控件，歌词整屏居中
-const fsDesktop = ref(false); // 桌面布局：左封面右歌词队列；移动端：竖排
 const fsView = ref("cover"); // 全屏视图：cover（仅移动端）/ lyrics / queue
 
 const lyricsCtl = createLyrics({ playlist, index });
@@ -716,15 +715,11 @@ function stopLrcTicker() {
 }
 
 // ── 全屏播放层开关 ─────────────────────────────────────────────────────
-let fsPrevBodyOverflow = "";
-
 function openFs() {
+  if (fsOpen.value) return;
   fsOpen.value = true;
   fsImmersive.value = false; // 每次打开默认歌词视图
-  fsDesktop.value = window.matchMedia("(min-width: 980px)").matches;
   fsView.value = "lyrics"; // 两端都默认歌词视图（移动端歌词常驻封面下方）
-  fsPrevBodyOverflow = document.body.style.overflow;
-  document.body.style.overflow = "hidden"; // 全屏期间锁背景滚动
   art.resolveFsCover();
   art.syncBgShown();
   // 打开全屏就开始后台渐进铺队列，点列表时已就绪。已铺满时别 restart——那会把
@@ -734,7 +729,6 @@ function openFs() {
 
 function closeFs() {
   fsOpen.value = false;
-  document.body.style.overflow = fsPrevBodyOverflow;
 }
 
 // ── MediaSession 系统媒体控制（锁屏/通知栏）：封面、歌名、上一首/下一首/进度┅┅
@@ -859,7 +853,7 @@ function disposePlayer() {
   clearLoadTimer();
   if (errorSkipTimer) clearTimeout(errorSkipTimer);
   if (errTipTimer) clearTimeout(errTipTimer);
-  if (fsOpen.value) document.body.style.overflow = fsPrevBodyOverflow;
+  fsOpen.value = false;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────
@@ -875,7 +869,7 @@ const engine = {
   loading, playlist, index, playing, playMode, volume, isMuted,
   currentTime, duration, errTip, resolving, track, pct, modeIcon,
   // 全屏
-  fsOpen, fsImmersive, fsDesktop, fsView, fsQueueEl, fsQRows,
+  fsOpen, fsImmersive, fsView, fsQueueEl, fsQRows,
   // 歌词 / 封面
   lyrics: lyricsCtl.lyrics,
   lrcIndex: lyricsCtl.lrcIndex,

@@ -196,6 +196,8 @@ npm run dev
    - `https://bing.liushen.fun/api/random?redirect=true`（必应每日壁纸）
    - `https://www.dmoe.cc/random.php`、`https://t.alcy.cc/ycy`、`https://api.paugram.com/wall/`（二次元随机）
 
+首页和「探索更多」共用同一层背景，切换时壁纸保持原位。两级卡片均使用实时背景模糊。
+
 ### 实时天气（可选）
 
 默认使用 [uapis.cn](https://uapis.cn) 聚合天气接口，**无需申请任何 Key**：按访客 IP 自动定位（可精确到县级），显示实况温度、湿度、体感、风向风力、AQI 和未来几天高低温曲线，数据本地缓存 30 分钟。
