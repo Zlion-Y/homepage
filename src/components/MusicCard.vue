@@ -1,5 +1,5 @@
 <template>
-  <div class="glass music" :style="{ '--music-accent': musicAccent || undefined }">
+  <div ref="cardEl" class="glass music" :style="{ '--music-accent': musicAccent || undefined }">
     <!-- Loading Overlay -->
     <div class="loading-overlay" v-show="loading">
       <Icon name="refresh" :size="30" class="spin" />
@@ -34,7 +34,7 @@
           </div>
         <p class="artist" :title="track.artist">{{ track.artist || "未在播放" }}</p>
         <div class="time-vol">
-          <span class="time">{{ fmt(currentTime) }} / {{ fmt(duration) }}</span>
+          <span class="time">{{ elapsedLabel }} / {{ fmt(duration) }}</span>
           <div class="vol">
             <button class="btn-mute" title="音量" aria-label="音量" @click="toggleMute">
               <Icon :name="isMuted || volume === 0 ? 'volume-x' : 'volume-2'" :size="16" />
@@ -155,9 +155,10 @@ import FullPlayer from "@/components/music/FullPlayer.vue";
 import Icon from "@/components/Icon.vue";
 
 const p = useMusicPlayer();
+const cardEl = ref(null);
 const {
   loading, playing, playMode, modeIcon, track, playlist, index,
-  volume, isMuted, currentTime, duration, errTip, resolving,
+  volume, isMuted, elapsedLabel, duration, errTip, resolving,
   lyrics, lrcIndex,
   fmt, seekTo, playIndex, togglePlay, prev, next, cycleMode,
   toggleMute, volPointerDown, attachAudio,
@@ -308,7 +309,7 @@ function toggleLrc() {
 }
 
 onMounted(() => {
-  initPlayer();
+  initPlayer(cardEl.value);
 });
 
 onUnmounted(() => {
@@ -780,6 +781,9 @@ onUnmounted(() => {
 
 .eq-bars span {
   width: 3px;
+  height: 14px;
+  transform: scaleY(0);
+  transform-origin: bottom;
   border-radius: 2px;
   background: var(--music-accent, var(--accent1));
   animation: eq-bounce 1.2s ease-in-out infinite;
@@ -802,10 +806,10 @@ onUnmounted(() => {
 @keyframes eq-bounce {
   0%,
   100% {
-    height: 4px;
+    transform: scaleY(0.285714);
   }
   50% {
-    height: 14px;
+    transform: scaleY(1);
   }
 }
 

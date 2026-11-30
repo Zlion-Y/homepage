@@ -27,6 +27,7 @@ const playMode = ref(0);
 const volume = ref(1);
 const isMuted = ref(false);
 const currentTime = ref(0);
+const elapsedLabel = computed(() => fmt(currentTime.value));
 const duration = ref(0);
 const errTip = ref(""); // 播放失败提示（整曲所有源失败时短暂显示）
 const resolving = ref(false); // 代理直链解析中：这段时间是静音的，给个提示，别让人以为切歌没生效
@@ -672,12 +673,7 @@ function volPointerDown(e) {
   el.onpointercancel = el.onpointerup;
 }
 
-// ── 播放时钟：rAF 高频驱动歌词高亮 ─────────────────────────────────────
-// 移动端 timeupdate 稀疏（约 1Hz）导致高亮滞后/跳行，改用 rAF 高频驱动。
-// 但移动端 audio.currentTime 本身也常按 ~1Hz 步进，rAF 每帧读到的仍是台阶值——
-// 表现就是歌词/进度永远比歌声慢半拍。所以再按真实时间在两次步进之间外插：
-// currentTime 一变就重新锚定；超过 1.2s 一步都没走（缓冲/卡顿）则放弃外插回吸
-// 实测值。桌面端 currentTime 平滑推进，每帧都命中重新锚定分支，外插不生效。
+// 移动端的媒体时间可能按秒步进，在两次步进之间外插以对齐歌词。
 let mediaAnchor = { at: 0, time: 0 };
 function mediaNow(a) {
   const t = a.currentTime || 0;
@@ -689,29 +685,42 @@ function mediaNow(a) {
   return mediaAnchor.time + (now - mediaAnchor.at) / 1000;
 }
 
-let lrcRaf = 0;
-function startLrcTicker() {
-  if (lrcRaf) return;
-  const tick = () => {
+function observePlaybackClock(card) {
+  const cardVisible = ref(false);
+  const observer = new IntersectionObserver((entries) => {
+    cardVisible.value = entries[entries.length - 1].isIntersecting;
+  });
+  observer.observe(card);
+  let timer;
+
+  function tick() {
+    let delay = 100;
     if (audio && !audio.paused) {
       const t = mediaNow(audio);
-      // 写入节流（性能）：currentTime 变化会触发整棵卡片树重渲染，原来每帧写一次
-      // 等于播放时 60fps 全量 patch。进度条自带 0.1s linear 过渡、时间文本粒度是 1s，
-      // 把写入降到 ≥0.1s 一次（约 10Hz）视觉完全一致，重渲染开销降一个量级。
-      // 歌词高亮判定不受影响：它吃的是插值后的局部 t，不经过响应式写入。
-      if (Math.abs(t - currentTime.value) >= 0.1) currentTime.value = t;
+      currentTime.value = t;
       lyricsCtl.updateLrcHighlight(t);
+      // 进度条每 100ms 插值一次，下一句更近时提前唤醒。
+      const nextLine = lyricsCtl.lyrics.value[lyricsCtl.lrcIndex.value + 1];
+      if (nextLine) delay = Math.min(delay, Math.max(16, (nextLine.time - t) * 1000));
     }
-    lrcRaf = requestAnimationFrame(tick);
-  };
-  lrcRaf = requestAnimationFrame(tick);
-}
-
-function stopLrcTicker() {
-  if (lrcRaf) {
-    cancelAnimationFrame(lrcRaf);
-    lrcRaf = 0;
+    timer = setTimeout(tick, delay);
   }
+
+  function sync() {
+    clearTimeout(timer);
+    if (!playing.value || document.hidden || !(cardVisible.value || fsOpen.value)) return;
+    mediaAnchor = { at: performance.now(), time: audio?.currentTime || 0 };
+    tick();
+  }
+
+  const stop = watch([playing, cardVisible, fsOpen], sync, { immediate: true });
+  document.addEventListener("visibilitychange", sync);
+  return () => {
+    stop();
+    observer.disconnect();
+    document.removeEventListener("visibilitychange", sync);
+    clearTimeout(timer);
+  };
 }
 
 // ── 全屏播放层开关 ─────────────────────────────────────────────────────
@@ -773,10 +782,12 @@ function syncMediaSession() {
 
 // ── 初始化 / 销毁（由 MusicCard 的 onMounted/onUnmounted 触发，幂等）─────
 let inited = false;
+let stopPlaybackClock;
 
-function initPlayer() {
+function initPlayer(card) {
   if (inited) return;
   inited = true;
+  stopPlaybackClock = observePlaybackClock(card);
   musicBus.register({ togglePlay, openFs });
   bindMediaSession();
   // 音量/静音记忆：刷新后还原用户上次的设置。
@@ -799,9 +810,6 @@ function initPlayer() {
   watch(playing, (v) => {
     musicBus.syncPlaying(v);
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = v ? "playing" : "paused";
-    // rAF 高频驱动歌词高亮：timeupdate 在手机上稀疏（约 1Hz），会滞后/跳行
-    if (v) startLrcTicker();
-    else stopLrcTicker();
   }, { immediate: true });
 
   // 切歌时始终解析官方高清封面（主卡小封面与全屏共用，面板关闭也在后台预取）
@@ -844,7 +852,8 @@ function initPlayer() {
 }
 
 function disposePlayer() {
-  stopLrcTicker();
+  stopPlaybackClock?.();
+  inited = false;
   musicBus.unregister();
   lyricsCtl.dispose();
   art.dispose();
@@ -867,7 +876,7 @@ function fmt(seconds) {
 const engine = {
   // 状态
   loading, playlist, index, playing, playMode, volume, isMuted,
-  currentTime, duration, errTip, resolving, track, pct, modeIcon,
+  currentTime, elapsedLabel, duration, errTip, resolving, track, pct, modeIcon,
   // 全屏
   fsOpen, fsImmersive, fsView, fsQueueEl, fsQRows,
   // 歌词 / 封面
