@@ -2,7 +2,7 @@
   <Transition name="fade">
     <Loading v-if="loading" />
   </Transition>
-  <Background :loading="loading" @ready="onBackgroundReady" />
+  <Background :loading="loading" :covered="musicBus.fsOpen.value" @ready="onBackgroundReady" />
   <div class="page" :inert="loading || showMore" :class="{ ready: !loading, 'panel-return': returning, 'panel-open': showMore }">
     <main class="container">
       <section class="col">
@@ -24,7 +24,7 @@
             ><span v-if="siteNameParts[1]" class="sn-suffix">{{ siteNameParts[1] }}</span></h1
           >
         </div>
-        <GreetCard v-if="homeCards.greet" class="rise" style="--d: 0.18s" />
+        <GreetCard v-if="homeCards.greet" :active="!loading && !showMore && !musicBus.fsOpen.value" class="rise" style="--d: 0.18s" />
         <BlogCard v-if="homeCards.blog" class="rise" style="--d: 0.3s" />
       </section>
       <section class="right-col rise" style="--d: 0.12s">

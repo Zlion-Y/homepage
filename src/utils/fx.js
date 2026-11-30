@@ -1,5 +1,5 @@
 // 点击进入二级面板时的「烟花绽开 + 小 Tips」。
-// 用一个复用的全屏 canvas 画粒子，放完就拆掉，不留常驻开销；
+// 多簇粒子共用一张局部画布，放完就拆掉。
 // prefers-reduced-motion 下整套禁用。
 
 const REDUCED =
@@ -14,16 +14,38 @@ let ctx = null;
 let dpr = 1;
 let running = false;
 let particles = [];
+const DRAG = 0.974;
+const GRAVITY = 0.048;
+let left = 0;
+let top = 0;
 
 function resize() {
   if (!canvas) return;
   dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  let minX = innerWidth, minY = innerHeight, maxX = 0, maxY = 0;
+  for (const p of particles) {
+    // 只在起爆或视口变化时计算。初速按等比数列衰减，重力只向下，
+    // 所以最低点一定在起点或终点，最高点用忽略重力的位移保守包住。
+    const steps = Math.ceil(p.life / p.decay);
+    const travel = (1 - DRAG ** steps) / (1 - DRAG);
+    const endX = p.x + p.vx * travel;
+    const endY = p.y + p.vy * travel + GRAVITY / (1 - DRAG) * (steps - travel);
+    const pad = p.size * (p.flash ? 1.5 : 1) + 1;
+    minX = Math.min(minX, p.x - pad, endX - pad);
+    maxX = Math.max(maxX, p.x + pad, endX + pad);
+    minY = Math.min(minY, p.y + Math.min(0, p.vy) * travel - pad);
+    maxY = Math.max(maxY, p.y + pad, endY + pad);
+  }
+  left = Math.max(0, Math.floor(minX));
+  top = Math.max(0, Math.floor(minY));
+  const w = Math.max(0, Math.min(innerWidth, Math.ceil(maxX)) - left);
+  const h = Math.max(0, Math.min(innerHeight, Math.ceil(maxY)) - top);
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   canvas.style.width = w + "px";
   canvas.style.height = h + "px";
+  canvas.style.left = left + "px";
+  canvas.style.top = top + "px";
 }
 
 function ensureCanvas() {
@@ -32,7 +54,6 @@ function ensureCanvas() {
   canvas.className = "fx-canvas";
   document.body.appendChild(canvas);
   ctx = canvas.getContext("2d");
-  resize();
   window.addEventListener("resize", resize);
 }
 
@@ -50,16 +71,17 @@ function loop() {
     running = false;
     return;
   }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(dpr, 0, 0, dpr, -left * dpr, -top * dpr);
   ctx.globalCompositeOperation = "lighter";
 
   for (const p of particles) {
     if (p.life <= 0) continue;
     p.x += p.vx;
     p.y += p.vy;
-    p.vx *= 0.974;
-    p.vy = p.vy * 0.974 + 0.048; // 阻尼 + 重力（都调小，粒子飘得久一点）
+    p.vx *= DRAG;
+    p.vy = p.vy * DRAG + GRAVITY;
     p.life -= p.decay;
     if (p.life <= 0) continue;
     ctx.globalAlpha = Math.min(1, p.life);
@@ -106,6 +128,7 @@ export function firework(x, y, opts = {}) {
   }
   // 起爆的一下白闪。半径跟着 spread 走，换 spread 时起爆中心不会和扩散范围脱节
   particles.push({ x, y, vx: 0, vy: 0, size: 9 * spread, color: "#ffffff", life: 1, decay: 0.055, flash: true });
+  resize();
 
   if (!running) {
     running = true;

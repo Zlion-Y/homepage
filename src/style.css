@@ -284,7 +284,6 @@ body.custom-cursor * {
 /* ── 点击进入二级面板的烟花 + 小提示（见 utils/fx.js） ── */
 .fx-canvas {
   position: fixed;
-  inset: 0;
   z-index: 9998;
   pointer-events: none;
 }

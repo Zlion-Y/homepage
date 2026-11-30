@@ -19,11 +19,12 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { siteConfig } from "@/config";
 import Icon from "@/components/Icon.vue";
 import { musicBus } from "@/utils/musicBus";
 
+const props = defineProps({ active: Boolean });
 // 按时段问候：跨时段常开页面也能刷新（挂到每分钟更新的 now）
 const now = ref(new Date());
 const hello = computed(() => {
@@ -54,6 +55,8 @@ let lineIdx = 0;
 let charIdx = lines[0].length;
 let deleting = false;
 let timer = null;
+let remaining = 3000;
+let nextTickAt = 0;
 
 const descEl = ref(null);
 const caretEl = ref(null);
@@ -70,7 +73,6 @@ function startCaretBlink() {
   if (!typing || caretTimer) return;
   const phases = [0.5, 0, 0.5, 1];
   caretTimer = setInterval(() => {
-    if (document.hidden || !caretEl.value) return;
     caretEl.value.style.opacity = phases[caretPhase++ % phases.length];
   }, 250);
 }
@@ -94,11 +96,15 @@ function scrollFollow() {
     targetW = Math.max(0, el.scrollWidth - el.clientWidth);
     followDirty = false;
   }
-  const diff = targetW - el.scrollLeft;
+  const previous = el.scrollLeft;
+  const diff = targetW - previous;
   if (Math.abs(diff) > 0.5) {
-    el.scrollLeft += diff * 0.12;
-    rafId = requestAnimationFrame(scrollFollow);
-    return;
+    el.scrollLeft = previous + diff * 0.12;
+    // 浏览器对 scrollLeft 取整时，最后不足一像素的步长可能永远没有进展。
+    if (el.scrollLeft !== previous) {
+      rafId = requestAnimationFrame(scrollFollow);
+      return;
+    }
   }
   // 已归位：停帧，等下一次文字变化再唤醒
   el.scrollLeft = targetW;
@@ -114,8 +120,13 @@ function kickFollow() {
 }
 
 const onResize = () => {
-  if (typing) kickFollow();
+  if (timer !== null) kickFollow();
 };
+
+function scheduleTick(delay) {
+  nextTickAt = performance.now() + delay;
+  timer = setTimeout(tick, delay);
+}
 
 function tick() {
   const line = lines[lineIdx];
@@ -125,10 +136,10 @@ function tick() {
     kickFollow();
     if (charIdx >= line.length) {
       deleting = true;
-      timer = setTimeout(tick, 3000);
+      scheduleTick(3000);
       return;
     }
-    timer = setTimeout(tick, 90);
+    scheduleTick(90);
   } else {
     charIdx--;
     display.value = line.slice(0, charIdx);
@@ -136,29 +147,56 @@ function tick() {
     if (charIdx <= 0) {
       deleting = false;
       lineIdx = (lineIdx + 1) % lines.length;
-      timer = setTimeout(tick, 500);
+      scheduleTick(500);
       return;
     }
-    timer = setTimeout(tick, 35);
+    scheduleTick(35);
   }
 }
 
 let helloTimer = null;
+let inViewport = true;
+let observer;
+function stopTyping() {
+  if (timer !== null) remaining = Math.max(0, nextTickAt - performance.now());
+  clearTimeout(timer);
+  clearInterval(caretTimer);
+  cancelAnimationFrame(rafId);
+  timer = caretTimer = rafId = null;
+  running = false;
+}
+
+function syncTyping() {
+  if (!typing || !descEl.value) return;
+  if (!props.active || !inViewport || document.hidden) {
+    stopTyping();
+  } else if (timer === null) {
+    kickFollow();
+    scheduleTick(remaining);
+    startCaretBlink();
+  }
+}
+
+watch(() => props.active, syncTyping, { flush: "post" });
 onMounted(() => {
   helloTimer = setInterval(() => (now.value = new Date()), 60000);
   if (typing) {
-    kickFollow();
-    timer = setTimeout(tick, 3000);
-    startCaretBlink();
+    observer = new IntersectionObserver(([entry]) => {
+      inViewport = entry.isIntersecting;
+      syncTyping();
+    });
+    observer.observe(descEl.value);
+    syncTyping();
+    document.addEventListener("visibilitychange", syncTyping);
     window.addEventListener("resize", onResize);
   }
 });
 
 onUnmounted(() => {
   clearInterval(helloTimer);
-  clearTimeout(timer);
-  clearInterval(caretTimer);
-  if (rafId) cancelAnimationFrame(rafId);
+  stopTyping();
+  observer?.disconnect();
+  document.removeEventListener("visibilitychange", syncTyping);
   window.removeEventListener("resize", onResize);
 });
 </script>

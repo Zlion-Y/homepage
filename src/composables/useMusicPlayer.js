@@ -38,7 +38,7 @@ const modeIcon = computed(() =>
 );
 
 // ── 全屏播放层 UI 状态（视图在 FullPlayer.vue，状态在引擎里保证两端共享）──
-const fsOpen = ref(false);
+const fsOpen = musicBus.fsOpen;
 const fsImmersive = ref(false); // 沉浸式歌词：隐藏封面/进度/底部控件，歌词整屏居中
 const fsView = ref("cover"); // 全屏视图：cover（仅移动端）/ lyrics / queue
 
