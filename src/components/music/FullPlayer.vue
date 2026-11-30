@@ -114,7 +114,7 @@
             </div>
 
             <div class="fs-prow">
-              <span class="fs-ptime">{{ fmt(currentTime) }}</span>
+              <span class="fs-ptime">{{ elapsedLabel }}</span>
               <ProgressSlider fs />
               <span class="fs-ptime">{{ fmt(duration) }}</span>
             </div>
@@ -143,7 +143,7 @@
                 </button>
               </div>
               <div class="fs-time">
-                <span>{{ fmt(currentTime) }} / {{ fmt(duration) }}</span>
+                <span>{{ elapsedLabel }} / {{ fmt(duration) }}</span>
               </div>
             </div>
           </div>
@@ -167,7 +167,7 @@ const p = useMusicPlayer();
 const {
   fsOpen, fsImmersive, fsView,
   playing, track, playlist, index,
-  lyrics, lrcIndex, currentTime, duration,
+  lyrics, lrcIndex, elapsedLabel, duration,
   fmt, seekTo, togglePlay, prev, next, cycleMode, closeFs,
   fsQueueEl, fsQRows,
 } = p;

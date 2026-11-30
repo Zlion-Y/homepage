@@ -31,7 +31,7 @@ export function applyTilt() {
   }
 
   function render(now) {
-    // 倾角由 CSS 连续插值，只需限频更新目标和光泽渐变。停手前的最后一个位置也会绘制。
+    // 倾角由 CSS 连续插值，停手前的最后一个位置也会绘制。
     if (now - lastRender < 1000 / 30 - 1) {
       frame = requestAnimationFrame(render);
       return;
@@ -42,9 +42,15 @@ export function applyTilt() {
     if (!rect.width || !rect.height) return;
     const x = (clientX - rect.left) / rect.width;
     const y = (clientY - rect.top) / rect.height;
+    // 原光泽在 farthest-corner 半径的 50% 处完全透明。按卡片的布局尺寸
+    // 还原这个半径，移动同一张圆形渐变，避免每次移动都重绘整张卡的渐变。
+    const width = card.clientWidth;
+    const height = card.clientHeight;
+    const diameter = Math.hypot(Math.max(x, 1 - x) * width, Math.max(y, 1 - y) * height);
     card.style.transform = tiltTransform((1 - 2 * y) * TILT_MAX_ROTATE, (2 * x - 1) * TILT_MAX_ROTATE);
-    card.style.setProperty("--mx", `${(x * 100).toFixed(1)}%`);
-    card.style.setProperty("--my", `${(y * 100).toFixed(1)}%`);
+    card.style.setProperty("--shine-transform",
+      `translate(${x * width}px, ${y * height}px) scale(${diameter / 256}) translate(-50%, -50%)`);
+    card.classList.add("tilt-shine");
   }
 
   function onMove(event) {

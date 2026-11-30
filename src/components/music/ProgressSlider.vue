@@ -1,10 +1,11 @@
 <template>
-  <!-- 小卡进度条（variant=card）与全屏进度条（variant=fs）共用同一条拖拽逻辑：
-       pointer 捕获 + 拖动只更新预览、松手才真正 seek（见引擎 progressDown/scrubUp）。
-       类名与拆分前完全一致，两侧样式也原样搬入，保证视觉零变化。 -->
-  <div :class="fs ? 'fs-progress' : 'progress'" @pointerdown="p.progressDown">
-    <div class="p-bar" :style="{ width: p.displayPct.value + '%' }"></div>
-    <div class="p-thumb" :style="{ left: p.displayPct.value + '%' }"></div>
+  <div
+    :class="fs ? 'fs-progress' : 'progress'"
+    :style="{ '--shift': (p.displayPct.value - 100) + '%' }"
+    @pointerdown="p.progressDown"
+  >
+    <div class="p-clip"><div class="p-bar"></div></div>
+    <div class="p-position"><div class="p-thumb"></div></div>
   </div>
 </template>
 
@@ -30,18 +31,33 @@ const p = useMusicPlayer();
   touch-action: none;
 }
 
+.p-clip,
+.p-position,
 .p-bar {
   position: absolute;
-  left: 0;
-  top: 0;
-  height: 100%;
-  border-radius: 99px;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.p-clip {
+  overflow: hidden;
+}
+
+/* 进度和圆点共用轨道宽度，播放期间只平移，圆角和圆点都保持原尺寸。 */
+.p-bar,
+.p-position {
+  transform: translateX(var(--shift));
+  transition: transform 0.1s linear;
+}
+
+.p-bar {
   background: var(--music-accent, var(--accent1));
-  transition: width 0.1s linear;
 }
 
 .p-thumb {
   position: absolute;
+  left: 100%;
   top: 50%;
   width: 12px;
   height: 12px;
@@ -50,7 +66,7 @@ const p = useMusicPlayer();
   background: var(--music-accent, var(--accent1));
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9);
   transform: scale(0);
-  transition: transform 0.2s ease, left 0.1s linear;
+  transition: transform 0.2s ease;
 }
 
 .progress:hover .p-thumb {
@@ -88,7 +104,7 @@ const p = useMusicPlayer();
   /* 默认藏起来（小卡的 scale(0) 会被上面的 translate 覆盖，所以要显式再乘一次），
      鼠标移到进度条上、准备拖拽时才浮现 */
   transform: translate(-50%, -50%) scale(0);
-  transition: transform 0.18s ease, left 0.1s linear;
+  transition: transform 0.18s ease;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 

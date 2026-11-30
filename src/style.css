@@ -142,14 +142,14 @@ img {
     transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 鼠标跟随光泽层（--mx/--my 由 tilt.js 写入，mix-blend 对齐 FluentPlayer 封面高光） */
+/* 默认居中；支持倾斜的卡片由 tilt.js 定位光泽。 */
 .glass::before {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
   background: radial-gradient(
-    circle at var(--mx, 50%) var(--my, 50%),
+    circle at center,
     rgba(255, 255, 255, 0.28) 0%,
     transparent 50%
   );
@@ -159,9 +159,23 @@ img {
   pointer-events: none;
 }
 
+.glass.tilt-shine::before {
+  inset: 0 auto auto 0;
+  width: 256px;
+  height: 256px;
+  border-radius: 0;
+  background: radial-gradient(circle closest-side, rgba(255, 255, 255, 0.28), transparent);
+  transform-origin: 0 0;
+  transform: var(--shine-transform);
+}
+
 @media (hover: hover) {
   .glass:hover::before {
     opacity: 1;
+  }
+
+  .glass.tilt-shine:hover::before {
+    will-change: transform;
   }
 }
 
