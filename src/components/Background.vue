@@ -1,66 +1,86 @@
 <template>
   <div class="bg" ref="rootEl" :style="paletteStyle" aria-hidden="true">
-    <div class="aurora" :class="{ idle: custom }">
+    <div v-show="!wallpaperReady || fadeWallpaper" class="aurora">
       <span class="blob b1"></span>
       <span class="blob b2"></span>
       <span class="blob b3"></span>
       <span class="blob b4"></span>
     </div>
-    <img
-      v-if="custom"
-      ref="imgEl"
-      :src="bgSrcRef"
-      class="custom"
-      :class="{ snap: bgSnap }"
-      alt=""
-      @error="onBgError"
-    />
-    <div v-if="custom" class="dim" :class="{ snap: bgSnap }"></div>
+    <div
+      v-if="wallpaperSrc"
+      class="wallpaper"
+      :class="{ ready: wallpaperReady, 'fade-in': fadeWallpaper }"
+      @animationend.self="fadeWallpaper = false"
+    >
+      <img
+        :key="wallpaperSrc"
+        :src="wallpaperSrc"
+        alt=""
+        @load="onWallpaperLoad"
+        @error="onWallpaperError"
+      />
+      <div class="dim"></div>
+    </div>
     <div class="grain"></div>
   </div>
 </template>
 
 <script setup>
-import { ref, watch, onMounted, onUnmounted } from "vue";
+import { ref, onMounted, onUnmounted } from "vue";
 import { siteConfig } from "@/config";
-import { wallpaperUrl, wallpaperSize, wallpaperEl } from "@/utils/wallpaperBus";
+import { wallpaperUrl } from "@/utils/wallpaperBus";
 
-// 背景源：配置的随机壁纸 API 优先，否则探测本地 public/images/background.jpg；
-// 都没有/加载失败则保持极光渐变
+const props = defineProps({ loading: Boolean });
+const emit = defineEmits(["ready"]);
+
+// 随机接口失败时尝试备用源，本地图片或所有远程源失败时保留极光。
 const bgSrc = siteConfig.bgApi || `${import.meta.env.BASE_URL}images/background.jpg`;
-const bgSrcRef = ref(bgSrc);
-const custom = ref(false);
-// 壁纸在揭幕前就绪 → 直接铺上、不淡入。理由：那段时间整屏都被不透明的载入层
-// 盖着，0.7s 的淡入本来也没人看得见；铺满之后揭幕那一刻背景已是最终状态，
-// 卡片快照（frost 按最终壁纸烘焙）与实时 backdrop-filter 的基准才一致——
-// 否则会出现「卡片已按最终壁纸烘焙、背景还在从近黑淡入」的错配。
-// 晚于揭幕才到（2.8s 极光兜底之后）则保留淡入。
-const bgSnap = ref(false);
-// 展示层 <img> 的模板引用：交给 frost.js 当模糊底版的像素源（见 wallpaperBus）。
-// 用模板引用而不是让 frost 自己去 querySelector/再加载一次，既解耦又保证是同一份像素
-const imgEl = ref(null);
-watch(imgEl, (el) => {
-  wallpaperEl.value = el || null;
-});
-// 展示层加载失败（探针成功但展示请求挂了）时回退极光，别留一块深色底。
-// 同时清掉已写入的面板壁纸层与全屏兜底引用——否则那两处还指着加载失败的
-// 坏 URL，与首页"已回退极光"的状态不一致
-const onBgError = () => {
-  custom.value = false;
-  bgSrcRef.value = "";
-  wallpaperUrl.value = "";
-  wallpaperSize.value = null;
-  document.documentElement.style.removeProperty("--bg-src");
-};
+const isRemote = /^https?:\/\//.test(bgSrc);
+const fallbacks = Array.isArray(siteConfig.bgFallbacks)
+  ? siteConfig.bgFallbacks.filter((url) => typeof url === "string" && /^https?:\/\//.test(url))
+  : [];
+const candidates = isRemote ? [...new Set([bgSrc, ...fallbacks])] : [bgSrc];
+const wallpaperSrc = ref("");
+const wallpaperReady = ref(false);
+const fadeWallpaper = ref(false);
+let candidateIndex = 0;
+let wallpaperTimer;
 
-// 极光模式（壁纸未就绪 / 全部源加载失败）：卡片不再需要那层实时 backdrop-filter。
-// 极光是 4 个 39vw 的四段线性过渡径向渐变，14px 高斯对它的改变低于 JND（同一性质
-// 在极光本身的实现里已经验证过：原来 110px 模糊的 4 个光斑，换成 5 段 alpha 近似
-// 高斯渐变后像素差不可辨，CPU 降 41%）。而光斑每 250ms 漂移一次，会让 13 张卡的
-// backdrop-filter 定期全部重取景——这笔开销换不来任何可见效果。
-// 唯一可见差别：背景那层 4% 的颗粒不再被模糊抹平，卡片内会透出来（幅度极低）。
-// 壁纸就绪后由 frost 接管（烘焙快照），这个类随之摘掉。
-watch(custom, (v) => document.body.classList.toggle("bg-aurora", !v), { immediate: true });
+function loadNextWallpaper() {
+  clearTimeout(wallpaperTimer);
+  if (candidateIndex >= candidates.length) {
+    wallpaperSrc.value = "";
+    emit("ready");
+    return;
+  }
+
+  let url;
+  try {
+    url = new URL(candidates[candidateIndex++], location.href);
+  } catch {
+    loadNextWallpaper();
+    return;
+  }
+  if (isRemote) url.searchParams.set("r", Math.random().toString(36).slice(2));
+  // 两级界面共用这一个 img，随机接口的重定向只由它请求。
+  wallpaperSrc.value = url.href;
+  wallpaperTimer = setTimeout(loadNextWallpaper, 8000);
+}
+
+function onWallpaperLoad(event) {
+  if (event.currentTarget.src !== wallpaperSrc.value) return;
+  clearTimeout(wallpaperTimer);
+  clearInterval(driftTimer);
+  clearInterval(paletteTimer);
+  fadeWallpaper.value = !props.loading && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  wallpaperReady.value = true;
+  wallpaperUrl.value = wallpaperSrc.value;
+  emit("ready");
+}
+
+function onWallpaperError(event) {
+  if (event.currentTarget.src === wallpaperSrc.value) loadNextWallpaper();
+}
 
 // 极光背景随昼夜时段变色（黎明 / 白天 / 黄昏 / 夜晚）
 const palettes = {
@@ -126,9 +146,8 @@ function makeCubicBezier(p1x, p1y, p2x, p2y) {
 const easeInOut = makeCubicBezier(0.42, 0, 0.58, 1);
 
 function applyDrift(now = performance.now()) {
-  // 壁纸模式下极光 display:none（.aurora.idle），不写样式——display:none 子树的
-  // 样式写入不产生任何帧；页面隐藏时浏览器也不渲染，跳过纯属省心
-  if (custom.value || document.hidden) return;
+  // 壁纸就绪后停止极光漂移，淡入期间保留当前极光作为底色。
+  if (wallpaperReady.value || document.hidden) return;
   for (let i = 0; i < blobEls.length; i++) {
     const d = DRIFTS[i];
     if (!d) break;
@@ -159,64 +178,7 @@ onMounted(() => {
     // URL 解析失败不影响正常加载
   }
 
-  // 壁纸源降级链：主源失败后依次重试 config.bgFallbacks 里的备用源，全部失败才
-  // 回退极光渐变。链表在 config.js 维护；只放行 http(s)，防止误配本地路径混进远程链
-  const fallbacks = Array.isArray(siteConfig.bgFallbacks)
-    ? siteConfig.bgFallbacks.filter((u) => typeof u === "string" && /^https?:\/\//.test(u))
-    : [];
-  const isRemote = /^https?:\/\//.test(bgSrc);
-  const candidates = isRemote
-    ? [bgSrc, ...fallbacks.filter((u) => u !== bgSrc)]
-    : [bgSrc];
-  let tried = 0;
-  const loadBg = () => {
-    if (tried >= candidates.length) {
-      window.dispatchEvent(new Event("bg-ready")); // 全部失败：照常进场用极光
-      return;
-    }
-    const url = candidates[tried++];
-    const img = new Image();
-    // 探针 URL 只生成一次：探测（img.src）与展示（bgSrcRef / wallpaperUrl / --bg-src）
-    // 用同一个 URL，展示 <img> 直接命中探针请求的浏览器缓存，壁纸整个会话只下载一次。
-    const probeUrl = url + (url.includes("?") ? "&" : "?") + "r=" + Math.random().toString(36).slice(2, 6);
-    // 挂起兜底：源既不响应也不报错时 8s 判失败换下一个源（否则背景永远停在极光）
-    let settled = false;
-    const advance = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(hangTimer);
-      loadBg();
-    };
-    const hangTimer = setTimeout(advance, 8000);
-    img.onload = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(hangTimer);
-      // 揭幕（.page.ready 出现）之前就绪：遮罩还完全不透明，直接铺上不必淡入
-      bgSnap.value = !document.querySelector(".page.ready");
-      custom.value = true;
-      // 旧实现刻意让展示用"干净 URL"，结果探针那张图下载完即弃、展示图再下一张，
-      // 每次打开页面壁纸都要下载两遍（随机 API 每次还可能给不同的图）。
-      // 现在探针图即展示图：省一次下载，主页/面板/全屏三处仍是同一张图。
-      // （随机性不受影响：每次访问的 r= 参数不同，依旧每次换一张。）
-      bgSrcRef.value = probeUrl;
-      // 尺寸先于 URL 写入：frost 的 watcher 在同一个 tick 里就能拿到，不必再加载一次
-      wallpaperSize.value = { w: img.naturalWidth, h: img.naturalHeight };
-      // 全屏播放器无封面时的背景兜底读这里（E5 解耦），替代 MusicCard 里的 DOM querySelector
-      wallpaperUrl.value = new URL(probeUrl, location.href).href;
-      // 把"实际展示的那张图"的地址挂到根变量，供二级面板复用。
-      // 二级面板必须是不透明的：面板卡片要对背景做 backdrop-filter，若面板半透明，
-      // 它下面就是主页卡片，两级卡片会在过渡期间互相透出并逐帧重算模糊（"交叉抖动"）。
-      document.documentElement.style.setProperty(
-        "--bg-src",
-        `url("${new URL(probeUrl, location.href).href}")`
-      );
-      window.dispatchEvent(new Event("bg-ready"));
-    };
-    img.onerror = advance;
-    img.src = probeUrl;
-  };
-  loadBg();
+  loadNextWallpaper();
   applyPalette();
   paletteTimer = setInterval(applyPalette, 60000);
   startDrift();
@@ -225,27 +187,26 @@ onMounted(() => {
 onUnmounted(() => {
   clearInterval(paletteTimer);
   clearInterval(driftTimer);
-  document.body.classList.remove("bg-aurora");
+  clearTimeout(wallpaperTimer);
+  wallpaperUrl.value = "";
 });
 </script>
 
 <style scoped>
 .bg {
   position: fixed;
-  inset: 0;
+  inset: 0 auto 0 0;
+  /* 面板切换会锁定页面滚动，壁纸取景宽度独立于滚动条。 */
+  width: 100vw;
   z-index: 0;
   overflow: hidden;
   background: var(--bg);
+  pointer-events: none;
 }
 
 .aurora {
   position: absolute;
   inset: 0;
-}
-
-/* 壁纸就绪后极光层完全隐藏：110px 模糊 + 漂移动画在图片背后空转纯浪费 GPU */
-.aurora.idle {
-  display: none;
 }
 
 /* 光斑原来用 filter: blur(110px)——4 个 50vw 上下的圆，合计约 1.7M 像素的整屏高斯，
@@ -334,27 +295,30 @@ onUnmounted(() => {
   opacity: 0.3;
 }
 
-.custom {
+.wallpaper {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  /* 这里原来是 filter: brightness(0.8) saturate(1.1)——整屏滤镜，一层全屏栅格。
-     brightness(0.8) 与 20% 黑罩是同一个结果（sRGB 下 0.8c ≡ c*(1-0.2)），
-     而且二级面板的 --bg-src 一直就是这么罩的，两边基准从此一致。
-     少掉的 saturate(1.1) 是 10% 的饱和度差，肉眼几乎分辨不出，换来整层滤镜的消失。 */
+  visibility: hidden;
+}
+
+.wallpaper.ready {
+  visibility: visible;
+}
+
+.wallpaper.fade-in {
   animation: bg-fade 0.7s ease both;
 }
 
-/* 壁纸压暗层：与 .custom 同步淡入，避免壁纸还在淡入时黑色罩子已经到位。
-   强度取全局 --bg-dim（见 style.css :root）——面板背景和毛玻璃快照底版共用
-   同一个值，三处任何一处单独写死都会让卡片内外亮度脱节。 */
+.wallpaper img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .dim {
   position: absolute;
   inset: 0;
   background: rgba(0, 0, 0, var(--bg-dim, 0.22));
-  animation: bg-fade 0.7s ease both;
 }
 
 @keyframes bg-fade {
@@ -364,14 +328,6 @@ onUnmounted(() => {
   to {
     opacity: 1;
   }
-}
-
-/* 揭幕前就绪的壁纸/压暗层直接铺上（不淡入）：那段时间整屏被不透明载入层盖着，
-   淡入根本看不见；而揭幕时背景已是最终状态，卡片 frost 快照的基准才与实时
-   backdrop-filter 一致（详见 script 里 bgSnap 的注释）。晚到的壁纸仍走淡入。 */
-.custom.snap,
-.dim.snap {
-  animation: none;
 }
 
 /* 颗粒层：原来带 mix-blend-mode: overlay。整屏混合模式是常驻开销——Chromium 要为它

@@ -3,8 +3,8 @@
   <Teleport to="body">
     <!-- 被盖住的两层（主页 / 二级面板）的隐藏时机挂在 after-enter / before-leave 上：
          进场时播放层还是半透明带位移的，那一瞬间就把下层藏掉会看到"面板提前消失" -->
-    <Transition name="fs" @after-enter="syncCovered" @before-leave="syncCovered">
-      <div v-if="fsOpen" class="fs-player" :class="{ 'fs-desktop': fsDesktop, 'fs-immersive': fsImmersive }" @touchstart="fsSwipeStart" @touchmove="fsSwipeMove" @touchend="fsSwipeEnd" :style="{ '--music-accent': musicAccent || undefined }">
+    <Transition name="fs" @before-enter="beginDialog" @enter="focusDialog" @after-enter="syncCovered" @before-leave="leaveDialog">
+      <div v-if="fsOpen" class="fs-player" role="dialog" aria-modal="true" aria-label="全屏音乐播放器" tabindex="-1" :class="{ 'fs-desktop': fsDesktop, 'fs-immersive': fsImmersive }" @touchstart="fsSwipeStart" @touchmove="fsSwipeMove" @touchend="fsSwipeEnd" :style="{ '--music-accent': musicAccent || undefined }">
         <div class="fs-color-wash" :style="fsWashStyle"></div>
         <div class="fs-bg-wrap">
           <img
@@ -26,9 +26,9 @@
             <button class="fs-fullscreen" data-tip="⛶ 全屏" aria-label="全屏" @click="toggleFullscreen">
               <Icon name="maximize" :size="16" />
             </button>
-            <div class="fs-handle" @click="closeFs" @touchstart="fsDragStart" @touchmove="fsDragMove" @touchend="fsDragEnd">
+            <button type="button" class="fs-handle" aria-label="退出全屏" @click="closeFs" @touchstart="fsDragStart" @touchmove="fsDragMove" @touchend="fsDragEnd">
               <span></span>
-            </div>
+            </button>
             <p class="fs-from">正在播放</p>
 
             <div class="fs-main">
@@ -165,13 +165,25 @@ import LogoBadge from "@/components/LogoBadge.vue";
 
 const p = useMusicPlayer();
 const {
-  fsOpen, fsImmersive, fsDesktop, fsView,
+  fsOpen, fsImmersive, fsView,
   playing, track, playlist, index,
   lyrics, lrcIndex, currentTime, duration,
   fmt, seekTo, togglePlay, prev, next, cycleMode, closeFs,
   fsQueueEl, fsQRows,
 } = p;
 const art = p.art;
+const desktopQuery = window.matchMedia("(min-width: 980px)");
+const fsDesktop = ref(desktopQuery.matches);
+function syncLayout() {
+  const focused = document.activeElement;
+  const dialog = focused?.closest(".fs-player");
+  fsDesktop.value = desktopQuery.matches;
+  if (fsDesktop.value) fsImmersive.value = false;
+  if (dialog) nextTick(() => {
+    if (fsOpen.value && !focused.getClientRects().length) focusDialog(dialog);
+  });
+}
+onMounted(() => desktopQuery.addEventListener("change", syncLayout));
 const { fsWashStyle, fsBgSrc, fsCoverSrc, bgShown, musicAccent, fsBgImgEl, onFsCoverError } = art;
 const tilt = useCoverTilt();
 const { coverBoxEl, hovering, coverTransform, shadowTransform, shineBg, coverMove, coverEnter, coverLeave } = tilt;
@@ -192,6 +204,30 @@ function syncCovered() {
   document.body.classList.toggle("fs-open", fsOpen.value);
 }
 
+// 播放器经 Teleport 挂在 body 下。进场即隔离底层交互，视觉遮挡仍跟随过渡。
+let opener = null;
+function beginDialog() {
+  opener = document.activeElement;
+  document.getElementById("app").inert = true;
+}
+
+function focusDialog(el) {
+  el.focus({ preventScroll: true });
+}
+
+function releaseDialog() {
+  if (!opener) return;
+  document.getElementById("app").inert = false;
+  document.body.classList.remove("fs-open");
+  opener.focus({ preventScroll: true });
+  opener = null;
+}
+
+function leaveDialog(el) {
+  el.inert = true;
+  releaseDialog();
+}
+
 // E6 可访问性：Esc 关闭全屏（键盘退出，不依赖鼠标）。
 // 统一 Esc 栈：谁最后打开谁在最顶，Esc 只弹最顶层（替代旧版
 // stopImmediatePropagation + body.fs-open 类名守卫的补丁组合）。
@@ -208,6 +244,8 @@ watch(fsOpen, (v) => {
   }
 });
 onUnmounted(() => {
+  desktopQuery.removeEventListener("change", syncLayout);
+  releaseDialog();
   if (removeEsc) removeEsc();
   clearTimeout(fsScrollTimeout);
   clearTimeout(fsProgramEndTimer);
@@ -449,6 +487,8 @@ function toggleFullscreen() {
 }
 
 .fs-handle {
+  border: 0;
+  background: transparent;
   height: 30px;
   display: grid;
   place-items: center;

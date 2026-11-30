@@ -16,7 +16,7 @@ function ensureBound() {
   if (bound) return;
   bound = true;
   window.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !stack.length) return;
+    if (e.key !== "Escape" || e.repeat || e.defaultPrevented || !stack.length) return;
     stack[stack.length - 1]();
   });
 }

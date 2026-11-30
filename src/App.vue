@@ -2,17 +2,20 @@
   <Transition name="fade">
     <Loading v-if="loading" />
   </Transition>
-  <Background />
-  <div class="page" :class="{ ready: !loading, 'panel-return': returning, 'panel-open': showMore }">
+  <Background :loading="loading" @ready="onBackgroundReady" />
+  <div class="page" :inert="loading || showMore" :class="{ ready: !loading, 'panel-return': returning, 'panel-open': showMore }">
     <main class="container">
       <section class="col">
         <div
           class="logo-row rise"
           style="--d: 0.05s"
           role="button"
+          aria-label="探索更多"
+          aria-controls="explore-panel"
+          :aria-expanded="showMore"
           tabindex="0"
           @click="enterPanel($event)"
-          @keydown.enter="enterPanel($event)"
+          @keydown.enter.prevent="enterPanel($event)"
           @keydown.space.prevent="enterPanel($event)"
         >
           <LogoBadge :size="58" />
@@ -35,16 +38,9 @@
     </main>
     <Footer class="rise" style="--d: 0.55s" />
   </div>
-  <!-- 时长显式给：面板本体不做过渡（一动背景就跟着动），
-       动画全在面板内部（卡片错峰浮起/沉下），靠 class 钩子触发，所以要让 Vue
-       把 enter/leave-active 保留足够久 -->
-  <!-- 首次打开才挂载，之后只切显示：面板一卸载，里面的音乐卡就跟着销毁、<audio> 停播，
-       所以改成「挂载一次后常驻」。display:none 期间浏览器不渲染，没有额外绘制开销。
-       进/离场动画用自定义的 anim-in / anim-out 类驱动，不走 Vue 的 <Transition>——
-       v-if + v-show + Transition 三者叠加时离场会偶发卡住，面板点返回关不掉。
-       异步组件（defineAsyncComponent）只是把分包时机交给构建器，挂载后行为与同步版一致；
-       main.js 会在空闲时预取这个 chunk，正常点击时早已就绪。 -->
+  <!-- 面板常驻以维持音乐播放，进离场时只切换显示状态和动画类。 -->
   <MorePanel
+    :open="showMore"
     :class="panelAnim ? 'anim-' + panelAnim : ''"
     :style="{ display: showMore ? '' : 'none' }"
     @close="closePanel"
@@ -53,7 +49,7 @@
 </template>
 
 <script setup>
-import { ref, computed, defineAsyncComponent, watch, nextTick, onMounted, onUnmounted } from "vue";
+import { ref, computed, defineAsyncComponent, onMounted, onUnmounted } from "vue";
 import { siteConfig } from "@/config";
 import { applyTilt } from "@/utils/tilt";
 import { initCursor } from "@/utils/cursor";
@@ -70,7 +66,6 @@ import SiteLinks from "@/components/SiteLinks.vue";
 import Footer from "@/components/Footer.vue";
 import { currentSiteFont } from "@/fonts";
 import { musicBus } from "@/utils/musicBus";
-import { whenFrostSettled } from "@/utils/frost";
 import { inject } from "@vercel/analytics";
 
 // 二级面板（含音乐播放器等全部面板卡片）独立分包：主页首屏不再为「多数访客不会
@@ -88,6 +83,24 @@ const siteNameParts = computed(() => {
 const siteFont = computed(() => currentSiteFont());
 
 const loading = ref(true);
+let backgroundReady = false;
+let minLoadingElapsed = false;
+let minLoadingTimer;
+let maxLoadingTimer;
+let stopTilt;
+
+function revealPage() {
+  if (!loading.value) return;
+  clearTimeout(minLoadingTimer);
+  clearTimeout(maxLoadingTimer);
+  loading.value = false;
+}
+
+function onBackgroundReady() {
+  backgroundReady = true;
+  if (minLoadingElapsed) revealPage();
+}
+
 // 二级面板状态机（开关/进离场动画类/Esc/烟花提示）
 const { showMore, returning, panelAnim, enterPanel, openPanel, closePanel } = usePanel();
 // 主页卡片开关（siteConfig.homeCards，缺省视为开启）
@@ -103,9 +116,10 @@ const homeCards = {
 onMounted(() => {
   // Initialize Vercel Web Analytics
   inject();
+  stopTilt = applyTilt();
 
   // 供欢迎卡「首页直接播放/全屏」：面板尚未构建时由它打开。
-  // showMore 的 watcher（usePanel 内）会顺带锁背景滚动、注册 Esc。
+  // usePanel 管理面板状态与 Esc，滚动锁定跟随可见层。
   musicBus.setOpenPanel(() => {
     openPanel();
   });
@@ -122,34 +136,12 @@ onMounted(() => {
     if (fav) fav.href = siteConfig.logo;
   }
 
-  // 载入动画与壁纸加载联动：壁纸就绪（且至少展示 0.8s）才进场，
-  // 壁纸过慢时 2.8s 兜底直接进场，避免卡片在极光上进场后壁纸再突兀换底。
-  // 进场前还要等毛玻璃快照挂好（见下面 whenFrostSettled 的说明）。
-  let started = false;
-  const start = () => {
-    if (started) return;
-    started = true;
-    loading.value = false;
-    nextTick(() => applyTilt());
-  };
-  const bgReady = new Promise((res) =>
-    window.addEventListener("bg-ready", res, { once: true })
-  );
-  const minWait = new Promise((res) => setTimeout(res, 800));
-  const timeout = new Promise((res) => setTimeout(res, 2800));
-  // 揭幕门闩：快照必须在遮罩还完全不透明时就挂好。挂载瞬间卡片边缘会换一条
-  // 渲染路径（实时 backdrop-filter 取样 → 60px 出血的烘焙纹理），紧贴边框的
-  // 1~6px 亮度会变——揭幕后才挂，就是肉眼可见的「卡片边缘内侧变了一次」。
-  // 这一次 await 同时**触发**烘焙（whenFrostSettled 里跑的链是
-  // 等字体 → 等布局落定 → 量几何 → 烘焙）：所以不是"提前烘好在这儿零等待"，
-  // 而是"在这儿才烘"。快照必须量在布局落定之后——天气卡、RSS 列表是接口到位才
-  // 插入的，烘早了它们一进来就得重烘一次，那又是一次可见变化。
-  // 只兜 500ms 上限，超时照常揭幕，绝不让观感为它让路。
-  // ⚠️超时预算必须从 reveal 时刻起算：如果在外面就先建好这个 500ms 的 Promise，
-  // 壁纸慢于 800ms 时它早就烧完了，等于没兜底。
-  Promise.race([Promise.all([bgReady, minWait]), timeout])
-    .then(() => Promise.race([whenFrostSettled(), new Promise((res) => setTimeout(res, 500))]))
-    .then(start);
+  // 至少展示 0.8s，壁纸最晚等到 2.8s，随后先显示极光背景。
+  minLoadingTimer = setTimeout(() => {
+    minLoadingElapsed = true;
+    if (backgroundReady) revealPage();
+  }, 800);
+  maxLoadingTimer = setTimeout(revealPage, 2800);
 
   // 自定义光标 + 鼠标涟漪
   if (siteConfig.clickEffect) {
@@ -158,7 +150,10 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  // 面板状态机的定时器/Esc 清理在 usePanel 内部完成
+  musicBus.setOpenPanel(null);
+  stopTilt?.();
+  clearTimeout(minLoadingTimer);
+  clearTimeout(maxLoadingTimer);
 });
 </script>
 
@@ -208,23 +203,12 @@ onUnmounted(() => {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* 二级面板过渡：面板本体不做任何动画。
-   它自带一张壁纸层，面板只要一动，背景就跟着整块平移（非常假，这就是上一版
-   整屏滑动难看的原因）；而面板背景与一级是同一张壁纸，所以"瞬间出现/消失"在视觉上
-   本来就是无缝的。真正的动效交给面板内部的卡片（依次浮起 / 反向沉下，见 MorePanel），
-   以及下面的"返回一级时主页内容轻轻浮起"。 */
-
-/* 从二级返回一级：二级卡片是依次沉下去的，主页若直接硬切出现会很生硬，
-   让主页内容轻轻浮起一次接住。对 .container 整体做位移——只改 transform，
-   不会像 opacity 那样压住卡片的 backdrop-filter（这是本项目反复踩过的坑）。 */
+/* 返回时主页卡片整体浮起，共用的背景保持固定。 */
 .page.panel-return .container {
   animation: page-return 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
-/* 二级面板是不透明的（.more 自带整屏壁纸 + 不透明底色），主页被完全盖住，
-   继续绘制纯属白跑——7 张卡片的 backdrop-filter 也在里面。
-   用 visibility 而不是 display:none：布局与 .panel-return 的位移动画都不受影响，
-   面板离场（.anim-out 淡出 0.34s）时主页照旧即时可见，观感与从前一致。 */
+/* 面板打开期间保留主页布局，只显示面板内容和共用背景。 */
 .page.panel-open {
   visibility: hidden;
 }
