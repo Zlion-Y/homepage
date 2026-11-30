@@ -6,6 +6,7 @@ import { ref, watch } from "vue";
 
 const ctrl = ref(null); // 当前音乐卡控制器 { togglePlay, openFs }
 const playing = ref(false); // 当前是否播放（供外部图标切换）
+const fsOpen = ref(false);
 let openPanel = null; // App 注册：用于从首页直接打开二级面板
 const pending = []; // ctrl 就绪前暂存的待执行动作
 let watching = false;
@@ -59,6 +60,7 @@ function openFs() {
 
 export const musicBus = {
   playing,
+  fsOpen,
   register,
   unregister,
   syncPlaying,

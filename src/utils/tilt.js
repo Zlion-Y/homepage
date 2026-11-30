@@ -18,17 +18,25 @@ export function applyTilt() {
   // 两级界面共用事件委托，异步插入的卡片也能直接响应鼠标。
   let card = null;
   let frame = 0;
+  let lastRender = -Infinity;
   let clientX = 0;
   let clientY = 0;
 
   function reset() {
     cancelAnimationFrame(frame);
     frame = 0;
+    lastRender = -Infinity;
     if (card) card.style.transform = "";
     card = null;
   }
 
-  function render() {
+  function render(now) {
+    // 倾角由 CSS 连续插值，只需限频更新目标和光泽渐变。停手前的最后一个位置也会绘制。
+    if (now - lastRender < 1000 / 30 - 1) {
+      frame = requestAnimationFrame(render);
+      return;
+    }
+    lastRender = now;
     frame = 0;
     const rect = card.getBoundingClientRect();
     if (!rect.width || !rect.height) return;

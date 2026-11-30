@@ -26,11 +26,11 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from "vue";
+import { ref, watch, onMounted, onUnmounted } from "vue";
 import { siteConfig } from "@/config";
 import { wallpaperUrl } from "@/utils/wallpaperBus";
 
-const props = defineProps({ loading: Boolean });
+const props = defineProps({ loading: Boolean, covered: Boolean });
 const emit = defineEmits(["ready"]);
 
 // 随机接口失败时尝试备用源，本地图片或所有远程源失败时保留极光。
@@ -70,10 +70,9 @@ function loadNextWallpaper() {
 function onWallpaperLoad(event) {
   if (event.currentTarget.src !== wallpaperSrc.value) return;
   clearTimeout(wallpaperTimer);
-  clearInterval(driftTimer);
-  clearInterval(paletteTimer);
-  fadeWallpaper.value = !props.loading && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  fadeWallpaper.value = !props.loading && !motionQuery.matches;
   wallpaperReady.value = true;
+  syncAurora();
   wallpaperUrl.value = wallpaperSrc.value;
   emit("ready");
 }
@@ -121,6 +120,7 @@ const DRIFTS = [
 const DRIFT_STEP_MS = 250;
 let driftTimer = null;
 let blobEls = [];
+const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 // CSS ease-in-out = cubic-bezier(0.42, 0, 0.58, 1)：与原动画的缓动逐点一致
 function makeCubicBezier(p1x, p1y, p2x, p2y) {
@@ -146,8 +146,6 @@ function makeCubicBezier(p1x, p1y, p2x, p2y) {
 const easeInOut = makeCubicBezier(0.42, 0, 0.58, 1);
 
 function applyDrift(now = performance.now()) {
-  // 壁纸就绪后停止极光漂移，淡入期间保留当前极光作为底色。
-  if (wallpaperReady.value || document.hidden) return;
   for (let i = 0; i < blobEls.length; i++) {
     const d = DRIFTS[i];
     if (!d) break;
@@ -159,14 +157,19 @@ function applyDrift(now = performance.now()) {
   }
 }
 
-function startDrift() {
-  // 与原 @media (prefers-reduced-motion) 下 .blob 静止的行为一致
-  if (driftTimer || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  blobEls = rootEl.value ? [...rootEl.value.querySelectorAll(".blob")] : [];
-  applyDrift();
-  driftTimer = setInterval(applyDrift, DRIFT_STEP_MS);
+function syncAurora() {
+  clearInterval(driftTimer);
+  clearInterval(paletteTimer);
+  if (!rootEl.value || wallpaperReady.value || props.loading || props.covered || document.hidden) return;
+  applyPalette();
+  paletteTimer = setInterval(applyPalette, 60000);
+  if (!motionQuery.matches) {
+    applyDrift();
+    driftTimer = setInterval(applyDrift, DRIFT_STEP_MS);
+  }
 }
 
+watch(() => [props.loading, props.covered], syncAurora);
 onMounted(() => {
   // 提前与壁纸 API 域名建连，省去 DNS/TLS 时间
   try {
@@ -180,11 +183,15 @@ onMounted(() => {
 
   loadNextWallpaper();
   applyPalette();
-  paletteTimer = setInterval(applyPalette, 60000);
-  startDrift();
+  blobEls = [...rootEl.value.querySelectorAll(".blob")];
+  syncAurora();
+  document.addEventListener("visibilitychange", syncAurora);
+  motionQuery.addEventListener("change", syncAurora);
 });
 
 onUnmounted(() => {
+  document.removeEventListener("visibilitychange", syncAurora);
+  motionQuery.removeEventListener("change", syncAurora);
   clearInterval(paletteTimer);
   clearInterval(driftTimer);
   clearTimeout(wallpaperTimer);
@@ -224,7 +231,7 @@ onUnmounted(() => {
   opacity: 0.45;
   will-change: transform;
   /* 漂移不再用 CSS 无限动画（合成器每 vsync 出帧 + backdrop-filter 逐帧重取景，
-     极光模式实测 80% GPU），由 script 的 startDrift 以 250ms 步进写 transform，
+     极光模式实测 80% GPU），由 script 的定时器以 250ms 步进写 transform，
      位移轨迹与缓动曲线逐点对齐原 keyframes（见 DRIFTS/easeInOut）。 */
 }
 
